@@ -1,0 +1,101 @@
+name: Publish to npm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Don't let a release job and a publish job run at the same time.
+concurrency:
+  group: "npm-publish"
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # If the commit that just landed on main is our own version bump
+      # (i.e. the release PR was merged), skip bumping and publish.
+      # Otherwise open a new release PR and stop.
+      - name: Check if this is our release commit
+        id: is-release
+        run: |
+          if git log -1 --format='%s' | grep -q "^chore: release @ugurdemirel/outdated-ui@"; then
+            echo "trigger=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "trigger=bump" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # ---- Path A: a change merged onto main -> open a release PR ----
+      - name: Bump patch version
+        if: steps.is-release.outputs.trigger == 'bump'
+        run: npm version patch --no-git-tag-version
+
+      - name: Create release pull request
+        if: steps.is-release.outputs.trigger == 'bump'
+        id: release-pr
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          BRANCH="release/${VERSION}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$BRANCH"
+          git add package.json
+          git commit -m "chore: release @ugurdemirel/outdated-ui@${VERSION}"
+
+          git push origin "$BRANCH"
+
+          PR_URL=$(gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore: release @ugurdemirel/outdated-ui@${VERSION}" \
+            --body "Auto-generated release PR. Squash-merging this bumps the version on \`main\` and publishes \`@ugurdemirel/outdated-ui@${VERSION}\` to npm.")
+
+          echo "Opened $PR_URL"
+          echo "pr_number=${PR_URL##*/}" >> "$GITHUB_OUTPUT"
+
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+
+      # Squash-merge keeps the "chore: release ..." commit subject on main,
+      # which the is-release detection relies on to trigger the publish step.
+      - name: Enable auto-merge for release PR
+        if: steps.is-release.outputs.trigger == 'bump'
+        run: gh pr merge --auto --squash "${{ steps.release-pr.outputs.pr_number }}"
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+
+      # ---- Path B: our version bump merged -> publish to npm ----
+      # Uses npm trusted publishing (OIDC). After the first manual publish,
+      # link the package on npmjs.com: Settings → Trusted Publisher
+      # (repo ugurrdemirel/outdated-ui, workflow publish.yml).
+      - name: Publish to npm (trusted publishing)
+        if: steps.is-release.outputs.trigger == 'release'
+        run: npm publish
