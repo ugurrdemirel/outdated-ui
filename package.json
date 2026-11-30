@@ -1,9 +1,12 @@
 {
   "name": "@ugurdemirel/outdated-ui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A React UI library that is deliberately stuck in 2008–2012. 1px borders, subtle gradients, dense tables, a 960px column — Server Components by default.",
   "license": "MIT",
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

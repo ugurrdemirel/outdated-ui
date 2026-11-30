@@ -60,6 +60,11 @@ jobs:
         if: steps.is-release.outputs.trigger == 'bump'
         id: release-pr
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "RELEASE_PAT is not configured — skipping the release PR."
+            echo "Add the secret (classic PAT, repo scope) to enable the automatic release flow."
+            exit 0
+          fi
           VERSION=$(node -p "require('./package.json').version")
           BRANCH="release/${VERSION}"
 
@@ -87,7 +92,7 @@ jobs:
       # Squash-merge keeps the "chore: release ..." commit subject on main,
       # which the is-release detection relies on to trigger the publish step.
       - name: Enable auto-merge for release PR
-        if: steps.is-release.outputs.trigger == 'bump'
+        if: steps.is-release.outputs.trigger == 'bump' && steps.release-pr.outputs.pr_number != ''
         run: gh pr merge --auto --squash "${{ steps.release-pr.outputs.pr_number }}"
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
